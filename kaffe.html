@@ -26,6 +26,9 @@
   .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
   .seg button:not([aria-pressed="true"]):hover { background: var(--shelf); }
 
+  .controls.range { padding-top: 14px; }
+  input[type=date] { font: inherit; font-size: 14px; padding: 6px 8px; border: 1.5px solid var(--ink); border-radius: 4px; background: var(--paper); color: var(--ink); }
+  .range-note { margin: 0; align-self: center; font-size: 13px; color: var(--muted); }
   .now { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 18px 0 6px; }
   .now .offer { width: auto; cursor: pointer; text-align: left; font: inherit; }
   .now .offer .prod { font-size: 15px; font-weight: 800; line-height: 1.2; }
@@ -88,6 +91,19 @@
       <div class="seg" id="seg-product"></div>
     </div>
   </div>
+  <div class="controls range">
+    <div class="control"><span>Intervall</span>
+      <div class="seg" id="seg-range">
+        <button data-v="28" aria-pressed="false">4 veckor</button>
+        <button data-v="91" aria-pressed="false">3 månader</button>
+        <button data-v="365" aria-pressed="false">1 år</button>
+        <button data-v="all" aria-pressed="true">Allt</button>
+      </div>
+    </div>
+    <label class="control"><span>Från</span><input type="date" id="from"></label>
+    <label class="control"><span>Till</span><input type="date" id="to"></label>
+    <p class="range-note" id="range-note"></p>
+  </div>
 
   <div class="now" id="now" aria-label="Billigast just nu"></div>
 
@@ -139,7 +155,13 @@ const tag = (n) => {
   return `<span class="pt"><span class="sr">${kr(n)}</span><span aria-hidden="true">${Number(k).toLocaleString('sv-SE')}<sup>${o}</sup></span></span>`;
 };
 
-const state = { period: 'week', price: 'regular', product: 'all', data: null };
+const state = { period: 'week', price: 'regular', product: 'all', data: null, from: null, to: null };
+// Intervallet: from = början av första dagen, to = slutet av sista dagen (aldrig efter nu)
+const dayStart = (str) => { const [y, m, d] = str.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+const firstObserved = () => Math.min(...state.data.history.map((h) => Date.parse(h[2])));
+const rangeFrom = () => Math.max(state.from ?? 0, periodStart(firstObserved(), 'day').getTime());
+const rangeTo = () => Math.min(state.to != null ? state.to + DAY - 1 : Date.now(), Date.now());
+const dateText = (ts) => new Date(ts).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', year: 'numeric' });
 const charts = {};
 
 // ---------- Tidsperioder ----------
@@ -169,10 +191,10 @@ function periodLabel(d, period) {
   return d.toLocaleDateString('sv-SE', { month: 'short', year: 'numeric' });
 }
 function periods(period) {
-  const first = Math.min(...state.data.history.map((h) => Date.parse(h[2])));
+  const from = rangeFrom(), to = rangeTo();
   const out = [];
-  for (let d = periodStart(first, period); d.getTime() <= Date.now(); d = nextPeriod(d, period)) {
-    const end = Math.min(nextPeriod(d, period).getTime() - 1, Date.now());
+  for (let d = periodStart(from, period); d.getTime() <= to; d = nextPeriod(d, period)) {
+    const end = Math.min(nextPeriod(d, period).getTime() - 1, to);
     out.push({ start: d, end, label: periodLabel(d, period) });
   }
   return out;
@@ -297,8 +319,8 @@ function trendText(values, unit) {
   if (pts.length < 2) return '';
   const a = pts[0][1], b = pts[pts.length - 1][1];
   const pct = (b - a) / a * 100;
-  if (Math.abs(pct) < 0.5) return `<span class="trend">Oförändrat</span> sedan början av perioden (${num(b)} ${unit}).`;
-  return `<span class="trend ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? 'Upp' : 'Ned'} ${num(Math.abs(pct), 1)} %</span> sedan början av perioden, från ${num(a)} till ${num(b)} ${unit}.`;
+  if (Math.abs(pct) < 0.5) return `<span class="trend">Oförändrat</span> under valt intervall (${num(b)} ${unit}).`;
+  return `<span class="trend ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? 'Upp' : 'Ned'} ${num(Math.abs(pct), 1)} %</span> under valt intervall, från ${num(a)} till ${num(b)} ${unit}.`;
 }
 
 function render() {
@@ -360,11 +382,12 @@ function currentRows() {
   return rows;
 }
 
-function changeSince(pid, sid, days) {
+// Förändring från intervallets början till dess slut
+function changeSince(pid, sid) {
   const ev = buildSeries()[pid]?.[sid];
   if (!ev) return null;
-  const nowV = pay(stateAt(ev, Date.now()));
-  const thenV = pay(stateAt(ev, Date.now() - days * DAY)) ?? pay(ev[0]);
+  const nowV = pay(stateAt(ev, rangeTo()));
+  const thenV = pay(stateAt(ev, rangeFrom())) ?? pay(ev.find((e) => e.t >= rangeFrom() && e.t <= rangeTo()));
   if (nowV == null || thenV == null) return null;
   return (nowV - thenV) / thenV * 100;
 }
@@ -380,15 +403,15 @@ function renderTable() {
     const cells = stores.map((s) => {
       const r = mine.find((x) => x.s.id === s.id);
       if (!r) return '<td><span class="sub">–</span></td>';
-      const ch = changeSince(p.id, s.id, 28);
-      const chTxt = ch == null || Math.abs(ch) < 0.05 ? '' : `<span class="sub ${ch > 0 ? 'up' : 'down'}">${ch > 0 ? '▲' : '▼'} ${num(Math.abs(ch), 1)} % på 4 veckor</span>`;
+      const ch = changeSince(p.id, s.id);
+      const chTxt = ch == null || Math.abs(ch) < 0.05 ? '' : `<span class="sub ${ch > 0 ? 'up' : 'down'}">${ch > 0 ? '▲' : '▼'} ${num(Math.abs(ch), 1)} % i intervallet</span>`;
       return `<td class="${r.pay === min && mine.length > 1 ? 'cheapest' : ''}">${kr(r.pay)}
         <span class="sub">${num(r.kg)} kr/kg${r.o.promo_price != null ? ', kampanj' : ''}</span>${chTxt}</td>`;
     }).join('');
     return `<tr><td><strong>${esc(p.label)}</strong><span class="sub">${esc(p.size)}${p.ean ? `, EAN ${esc(p.ean)}` : ''}</span></td>${cells}</tr>`;
   }).join('');
   $('table').innerHTML = head + `<tbody>${body}</tbody>`;
-  $('table-lede').textContent = 'Pris att betala i dag. Understruket är billigast för varan. ICA visas bara när kaffet är på erbjudande.';
+  $('table-lede').textContent = `Pris att betala i dag. Understruket är billigast för varan. Pilarna visar förändringen ${dateText(rangeFrom())} – ${dateText(rangeTo())}. ICA visas bara när kaffet är på erbjudande.`;
 }
 
 function csvCell(v) {
@@ -427,7 +450,7 @@ $('csv-hist').addEventListener('click', () => {
     rows.push([ymd(per.start), per.label, p.label, p.ean, p.grams, s.name, s.chain, e.price, e.promo, pay(e), perKg(pay(e), p.grams)]);
   }
   const name = { day: 'dag', week: 'vecka', month: 'manad' }[state.period];
-  downloadCsv(`kaffepriser-historik-per-${name}-${ymd(new Date())}.csv`,
+  downloadCsv(`kaffepriser-per-${name}-${ymd(new Date(rangeFrom()))}--${ymd(new Date(rangeTo()))}.csv`,
     ['Periodens början', 'Period', 'Kaffe', 'EAN', 'Vikt (g)', 'Butik', 'Kedja', 'Ordinarie pris', 'Kampanjpris', 'Pris att betala', 'Kr per kg'], rows);
 });
 
@@ -444,6 +467,38 @@ function bindSeg(id, key) {
 bindSeg('seg-period', 'period');
 bindSeg('seg-price', 'price');
 bindSeg('seg-product', 'product');
+
+function syncRangeInputs() {
+  const first = periodStart(firstObserved(), 'day');
+  for (const id of ['from', 'to']) { $(id).min = ymd(first); $(id).max = ymd(new Date()); }
+  $('from').value = ymd(new Date(rangeFrom()));
+  $('to').value = ymd(new Date(rangeTo()));
+  $('range-note').textContent = `Priser finns från ${dateText(first.getTime())}.`;
+}
+function setPreset(v) {
+  [...$('seg-range').querySelectorAll('button')].forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.v === v)));
+}
+$('seg-range').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  state.to = null;
+  state.from = b.dataset.v === 'all' ? null : periodStart(Date.now() - (Number(b.dataset.v) - 1) * DAY, 'day').getTime();
+  setPreset(b.dataset.v);
+  syncRangeInputs();
+  render();
+});
+for (const id of ['from', 'to']) {
+  $(id).addEventListener('change', () => {
+    if (!$(id).value) return;
+    let from = $('from').value ? dayStart($('from').value) : null;
+    let to = $('to').value ? dayStart($('to').value) : null;
+    if (from != null && to != null && from > to) [from, to] = [to, from]; // byt plats om de hamnat fel
+    state.from = from; state.to = to;
+    setPreset('');
+    syncRangeInputs();
+    render();
+  });
+}
 $('now').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-p]');
   if (!b) return;
@@ -467,6 +522,7 @@ $('now').addEventListener('click', (e) => {
     try { await Promise.race([document.fonts.load('600 13px Archivo'), new Promise((r) => setTimeout(r, 1500))]); } catch { /* ritar ändå */ }
     Chart.defaults.font.family = 'Archivo, system-ui, sans-serif';
     Chart.defaults.color = css('--muted');
+    syncRangeInputs();
     render();
   } catch (err) {
     $('status').textContent = `Priserna kunde inte hämtas. Ladda om sidan för att försöka igen. (${err.message})`;
