@@ -124,7 +124,8 @@ const CONFIG = {
 };
 const LIST = 'kaffe';
 const CHAIN_ORDER = ['willys', 'hemkop', 'coop', 'lidl'];
-const ICA_COLORS = ['#e3000b', '#8a1c14', '#f08a24', '#c2185b', '#5d4037'];
+const ICA_COLORS = ['#e3000b', '#1f6fd1', '#f28c00', '#7b2cbf', '#00897b'];
+const ICA_POINTS = ['circle', 'rect', 'triangle', 'rectRot', 'crossRot'];
 const DAY = 86400000;
 
 const $ = (id) => document.getElementById(id);
@@ -202,6 +203,14 @@ const perKg = (v, grams) => (v == null || !grams) ? null : v / grams * 1000;
 const products = () => state.data.products;
 const storeById = (id) => state.data.stores.find((s) => s.id === id) || { id, chain: id, name: id };
 const chainColor = (chain) => css(`--${chain}`) || '#5b6b7a';
+// Graferna: Willys och Hemköp har nästan samma röda färg, så Hemköp ritas i orange
+// och varje kedja får en egen punktform (cirkel, kvadrat, triangel)
+const CHART_STYLE = {
+  willys: { color: '#e2001a', point: 'circle' },
+  hemkop: { color: '#f28c00', point: 'rect' },
+  coop:   { color: '#00aa46', point: 'triangle' },
+  lidl:   { color: '#0050aa', point: 'rectRot' },
+};
 
 // Kort namn till knapparna: "Arvid Nordquist Gran Dia" blir "Gran Dia", annars märket
 const shortName = (label) => { const w = label.split(' '); return w[0] === 'Arvid' ? w.slice(2).join(' ') : w[0]; };
@@ -230,7 +239,7 @@ function renderNow() {
 function lineDataset(label, color, values, opts = {}) {
   return {
     label, data: values, borderColor: color, backgroundColor: color, borderWidth: 2.5,
-    pointRadius: values.filter((v) => v != null).length < 3 ? 4 : 2.5, pointHoverRadius: 5,
+    pointRadius: values.filter((v) => v != null).length < 3 ? 5 : 3.5, pointHoverRadius: 6,
     tension: 0, spanGaps: false, stepped: state.period === 'day' ? 'before' : false, ...opts,
   };
 }
@@ -258,7 +267,7 @@ function drawChart(id, labels, datasets, unit) {
         y: { grid: { color: rule }, border: { display: false }, ticks: { color: muted, font: { family: 'Archivo' }, callback: (v) => `${num(v, 0)} ${unit}` } },
       },
       plugins: {
-        legend: { position: 'bottom', align: 'start', labels: { color: ink, boxWidth: 14, boxHeight: 3, font: { family: 'Archivo', size: 13, weight: '600' } } },
+        legend: { position: 'bottom', align: 'start', labels: { color: ink, usePointStyle: true, pointStyleWidth: 18, boxHeight: 8, font: { family: 'Archivo', size: 13, weight: '600' } } },
         tooltip: { callbacks: { label: (c) => c.raw == null ? `${c.dataset.label}: inget pris` : `${c.dataset.label}: ${num(c.raw)} ${unit}` } },
       },
     },
@@ -308,9 +317,12 @@ function render() {
   renderNow();
 
   // Kedjorna
-  const main = chainStores.map((s) => lineDataset(s.name, chainColor(s.chain), seriesFor(pids, [s.id], mode, ps, series, !single)));
+  const main = chainStores.map((s) => {
+    const st = CHART_STYLE[s.chain] || { color: chainColor(s.chain), point: 'circle' };
+    return lineDataset(s.name, st.color, seriesFor(pids, [s.id], mode, ps, series, !single), { pointStyle: st.point });
+  });
   const all = seriesFor(pids, chainStores.map((s) => s.id), mode, ps, series, !single);
-  if (chainStores.length > 1) main.push(lineDataset('Snitt', css('--ink'), all, { borderDash: [6, 4], borderWidth: 2 }));
+  if (chainStores.length > 1) main.push(lineDataset('Snitt', css('--ink'), all, { borderDash: [6, 4], borderWidth: 2, pointStyle: 'line', pointRadius: 0 }));
   const pname = single ? products().find((p) => p.id === pids[0]).label : null;
   $('main-title').textContent = single ? `${pname}: Willys, Hemköp och Coop` : 'Willys, Hemköp och Coop';
   $('main-lede').innerHTML = (single
@@ -328,7 +340,7 @@ function render() {
         return single ? v : perKg(v, p.grams);
       }).filter((v) => v != null);
       return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-    })));
+    }), { pointStyle: ICA_POINTS[i % ICA_POINTS.length] }));
   drawChart('chart-ica', labels, ica, unit);
 
   renderTable();
