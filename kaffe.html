@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kaffepriser – Prisvis</title>
+<meta name="description" content="Så går priset på bryggkaffe i Willys, Hemköp, Coop och ICA, vecka för vecka.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.js"></script>
+<style>
+  .page-intro { padding: 4px 0 22px; }
+  .page-intro h2 { margin: 0 0 6px; font-size: 26px; font-weight: 800; font-variation-settings: "wdth" 80; }
+  .page-intro p { margin: 0; color: var(--muted); max-width: 62ch; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-end; padding: 22px 0 6px; }
+  .control { display: flex; flex-direction: column; gap: 6px; }
+  .control > span { font-size: 13px; color: var(--muted); }
+  .seg { display: inline-flex; max-width: 100%; border: 1.5px solid var(--ink); border-radius: 4px; overflow-x: auto; scrollbar-width: none; }
+  .seg button { flex: none; white-space: nowrap; }
+  .control { min-width: 0; max-width: 100%; }
+  .seg button { background: var(--paper); border: 0; padding: 7px 14px; font-size: 14px; font-weight: 600; }
+  .seg button + button { border-left: 1.5px solid var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .seg button:not([aria-pressed="true"]):hover { background: var(--shelf); }
+
+  .now { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 18px 0 6px; }
+  .now .offer { width: auto; cursor: pointer; text-align: left; font: inherit; }
+  .now .offer .prod { font-size: 15px; font-weight: 800; line-height: 1.2; }
+  .now .offer[aria-pressed="true"] { outline: 3px solid var(--kampanj); outline-offset: 2px; }
+
+  .panel { padding: 26px 0 8px; }
+  .panel h3 { margin: 0 0 2px; font-size: 20px; font-weight: 800; }
+  .panel .lede { margin: 0 0 14px; color: var(--muted); max-width: 70ch; }
+  .trend { font-weight: 700; color: var(--ink); }
+  .chart-box { position: relative; height: 340px; }
+  .chart-empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--muted);
+                 border: 1px dashed var(--rule); border-radius: 4px; text-align: center; padding: 20px; }
+
+  .tbl-wrap { overflow-x: auto; border-top: 2px solid var(--ink); }
+  table.prices { width: 100%; min-width: 640px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.prices th, table.prices td { padding: 10px 12px; border-bottom: 1px solid var(--rule); text-align: right; vertical-align: top; }
+  table.prices th:first-child, table.prices td:first-child { text-align: left; min-width: 190px; }
+  table.prices thead th { font-size: 14px; border-top: 5px solid var(--c, var(--paper)); }
+  table.prices td:not(:first-child) { white-space: nowrap; }
+  table.prices td .sub { display: block; font-size: 12px; color: var(--muted); }
+  table.prices td.cheapest { font-weight: 800; box-shadow: inset 0 -3px 0 var(--ink); }
+  .up { color: #b4231a; } .down { color: #0b6e4f; }
+  .exports { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 16px 0 0; }
+  .exports .note { margin-left: auto; }
+  @media (max-width: 760px) { .now { grid-template-columns: repeat(2, minmax(0, 1fr)); } .chart-box { height: 280px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="topbar">
+      <h1 class="logo"><a href="./">prisvis</a></h1>
+      <nav class="tabs" aria-label="Sidor">
+        <a href="./">Sök</a>
+        <a href="kaffe.html" class="active" aria-current="page">Kaffepriser</a>
+      </nav>
+    </div>
+    <div class="page-intro">
+      <h2>Kaffepriser</h2>
+      <p>Fyra vanliga bryggkaffen på 450–500 g. Priserna räknas om till kronor per kilo, så att olika paketstorlekar går att jämföra. Historiken startar 16 november 2026.</p>
+    </div>
+  </div>
+</header>
+<main>
+  <div class="controls">
+    <div class="control"><span>Tidsperiod</span>
+      <div class="seg" id="seg-period">
+        <button data-v="day" aria-pressed="false">Dag</button>
+        <button data-v="week" aria-pressed="true">Vecka</button>
+        <button data-v="month" aria-pressed="false">Månad</button>
+      </div>
+    </div>
+    <div class="control"><span>Pris</span>
+      <div class="seg" id="seg-price">
+        <button data-v="regular" aria-pressed="true">Ordinarie</button>
+        <button data-v="effective" aria-pressed="false">Med kampanjer</button>
+      </div>
+    </div>
+    <div class="control"><span>Kaffe</span>
+      <div class="seg" id="seg-product"></div>
+    </div>
+  </div>
+
+  <div class="now" id="now" aria-label="Billigast just nu"></div>
+
+  <section class="panel">
+    <h3 id="main-title">Willys, Hemköp och Coop</h3>
+    <p class="lede" id="main-lede"></p>
+    <div class="chart-box"><canvas id="chart-main"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <h3>ICA, veckans erbjudanden</h3>
+    <p class="lede">ICA sätter priser per butik och vi ser bara deras erbjudanden. Linjen visar erbjudandepriset de veckor kaffet är på kampanj och är tom när det inte är det.</p>
+    <div class="chart-box"><canvas id="chart-ica"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <h3>Priser just nu</h3>
+    <p class="lede" id="table-lede"></p>
+    <div class="tbl-wrap"><table class="prices" id="table"></table></div>
+    <div class="exports">
+      <button class="small-btn" id="csv-now">Ladda ner tabellen (CSV)</button>
+      <button class="small-btn" id="csv-hist">Ladda ner historiken (CSV)</button>
+      <span class="note" id="csv-note"></span>
+    </div>
+  </section>
+  <p class="status" id="status" aria-live="polite"></p>
+</main>
+<footer><p>Priserna hämtas automatiskt varje dag från kedjornas webbutiker. Kampanjpriser kan kräva flerköp eller medlemskap, så kontrollera alltid i butiken.</p></footer>
+
+<script>
+const CONFIG = {
+  url: 'https://vttgsrmcqugnokexuuye.supabase.co',
+  key: 'sb_publishable_Uz7lYGNaxHA8f5E9XLV4sg_tVU0fxcZ',
+};
+const LIST = 'kaffe';
+const CHAIN_ORDER = ['willys', 'hemkop', 'coop', 'lidl'];
+const ICA_COLORS = ['#e3000b', '#8a1c14', '#f08a24', '#c2185b', '#5d4037'];
+const DAY = 86400000;
+
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (n, d = 2) => Number(n).toLocaleString('sv-SE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const kr = (n) => n == null ? '–' : num(n) + ' kr';
+const tag = (n) => {
+  if (n == null) return '–';
+  const [k, o] = Number(n).toFixed(2).split('.');
+  return `<span class="pt"><span class="sr">${kr(n)}</span><span aria-hidden="true">${Number(k).toLocaleString('sv-SE')}<sup>${o}</sup></span></span>`;
+};
+
+const state = { period: 'week', price: 'regular', product: 'all', data: null };
+const charts = {};
+
+// ---------- Tidsperioder ----------
+function periodStart(ts, period) {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  if (period === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // måndag
+  if (period === 'month') d.setDate(1);
+  return d;
+}
+function nextPeriod(d, period) {
+  const n = new Date(d);
+  if (period === 'day') n.setDate(n.getDate() + 1);
+  if (period === 'week') n.setDate(n.getDate() + 7);
+  if (period === 'month') n.setMonth(n.getMonth() + 1);
+  return n;
+}
+function isoWeek(d) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / DAY + 1) / 7);
+}
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function periodLabel(d, period) {
+  if (period === 'day') return d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' });
+  if (period === 'week') return `v. ${isoWeek(d)}`;
+  return d.toLocaleDateString('sv-SE', { month: 'short', year: 'numeric' });
+}
+function periods(period) {
+  const first = Math.min(...state.data.history.map((h) => Date.parse(h[2])));
+  const out = [];
+  for (let d = periodStart(first, period); d.getTime() <= Date.now(); d = nextPeriod(d, period)) {
+    const end = Math.min(nextPeriod(d, period).getTime() - 1, Date.now());
+    out.push({ start: d, end, label: periodLabel(d, period) });
+  }
+  return out;
+}
+
+// ---------- Prisläge vid en viss tidpunkt ----------
+// series[pid][store] = [{t, price, promo}] sorterat på tid. Senaste händelse före tidpunkten gäller.
+function buildSeries() {
+  const s = {};
+  for (const [pid, store, t, price, promo] of state.data.history) {
+    ((s[pid] ||= {})[store] ||= []).push({ t: Date.parse(t), price, promo });
+  }
+  return s;
+}
+function stateAt(events, ts) {
+  let cur = null;
+  for (const e of events) { if (e.t <= ts) cur = e; else break; }
+  return cur;
+}
+const pay = (e) => e ? (e.promo ?? e.price) : null;
+function valueOf(e, mode) {
+  if (!e) return null;
+  return mode === 'regular' ? (e.price ?? null) : pay(e);
+}
+const perKg = (v, grams) => (v == null || !grams) ? null : v / grams * 1000;
+
+// ---------- Rendering ----------
+const products = () => state.data.products;
+const storeById = (id) => state.data.stores.find((s) => s.id === id) || { id, chain: id, name: id };
+const chainColor = (chain) => css(`--${chain}`) || '#5b6b7a';
+
+// Kort namn till knapparna: "Arvid Nordquist Gran Dia" blir "Gran Dia", annars märket
+const shortName = (label) => { const w = label.split(' '); return w[0] === 'Arvid' ? w.slice(2).join(' ') : w[0]; };
+function renderProductButtons() {
+  const btns = [`<button data-v="all" aria-pressed="${state.product === 'all'}">Snitt av alla</button>`]
+    .concat(products().map((p) => `<button data-v="${p.id}" aria-pressed="${String(state.product) === String(p.id)}">${esc(shortName(p.label))}</button>`));
+  $('seg-product').innerHTML = btns.join('');
+}
+
+function renderNow() {
+  $('now').innerHTML = products().map((p) => {
+    const offers = p.offers.filter((o) => (o.promo_price ?? o.price) != null);
+    const best = offers.slice().sort((a, b) => (a.promo_price ?? a.price) - (b.promo_price ?? b.price))[0];
+    const st = best ? storeById(best.store_id) : null;
+    const promo = best && best.promo_price != null;
+    return `<button class="offer ${promo ? 'kampanj' : ''}" style="--c:${st ? chainColor(st.chain) : 'var(--muted)'}" data-p="${p.id}" aria-pressed="${String(state.product) === String(p.id)}">
+      <span class="prod">${esc(p.label)}</span>
+      <span class="store">${best ? `Billigast på ${esc(st.name)}` : 'Inget pris just nu'}</span>
+      ${best ? tag(best.promo_price ?? best.price) : ''}
+      ${best ? `<span class="compare">${num(perKg(best.promo_price ?? best.price, p.grams))} kr/kg, ${esc(p.size)}</span>` : ''}
+      ${promo && best.promo_text ? `<span class="promo">${esc(best.promo_text)}</span>` : ''}
+    </button>`;
+  }).join('');
+}
+
+function lineDataset(label, color, values, opts = {}) {
+  return {
+    label, data: values, borderColor: color, backgroundColor: color, borderWidth: 2.5,
+    pointRadius: values.filter((v) => v != null).length < 3 ? 4 : 2.5, pointHoverRadius: 5,
+    tension: 0, spanGaps: false, stepped: state.period === 'day' ? 'before' : false, ...opts,
+  };
+}
+
+function drawChart(id, labels, datasets, unit) {
+  if (charts[id]) charts[id].destroy();
+  const box = $(id).parentElement;
+  box.querySelector('.chart-empty')?.remove();
+  if (!datasets.some((d) => d.data.some((v) => v != null))) {
+    $(id).hidden = true;
+    box.insertAdjacentHTML('beforeend', '<div class="chart-empty">Inga priser för den här perioden ännu.</div>');
+    return;
+  }
+  $(id).hidden = false;
+  const ink = css('--ink'), muted = css('--muted'), rule = css('--shelf');
+  charts[id] = new Chart($(id), {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      font: { family: 'Archivo' },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: muted, font: { family: 'Archivo' } } },
+        y: { grid: { color: rule }, border: { display: false }, ticks: { color: muted, font: { family: 'Archivo' }, callback: (v) => `${num(v, 0)} ${unit}` } },
+      },
+      plugins: {
+        legend: { position: 'bottom', align: 'start', labels: { color: ink, boxWidth: 14, boxHeight: 3, font: { family: 'Archivo', size: 13, weight: '600' } } },
+        tooltip: { callbacks: { label: (c) => c.raw == null ? `${c.dataset.label}: inget pris` : `${c.dataset.label}: ${num(c.raw)} ${unit}` } },
+      },
+    },
+  });
+}
+
+function seriesFor(pids, storeIds, mode, ps, series, asKg) {
+  // Medelvärde över valda produkter per period, för en uppsättning butiker
+  return ps.map((per) => {
+    const vals = [];
+    for (const pid of pids) {
+      const p = products().find((x) => x.id === pid);
+      for (const sid of storeIds) {
+        const ev = series[pid]?.[sid];
+        if (!ev) continue;
+        const v = valueOf(stateAt(ev, per.end), mode);
+        const out = asKg ? perKg(v, p.grams) : v;
+        if (out != null) vals.push(out);
+      }
+    }
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  });
+}
+
+function trendText(values, unit) {
+  const pts = values.map((v, i) => [i, v]).filter(([, v]) => v != null);
+  if (pts.length < 2) return '';
+  const a = pts[0][1], b = pts[pts.length - 1][1];
+  const pct = (b - a) / a * 100;
+  if (Math.abs(pct) < 0.5) return `<span class="trend">Oförändrat</span> sedan början av perioden (${num(b)} ${unit}).`;
+  return `<span class="trend ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? 'Upp' : 'Ned'} ${num(Math.abs(pct), 1)} %</span> sedan början av perioden, från ${num(a)} till ${num(b)} ${unit}.`;
+}
+
+function render() {
+  const d = state.data;
+  const series = buildSeries();
+  const ps = periods(state.period);
+  const labels = ps.map((p) => p.label);
+  const single = state.product !== 'all';
+  const pids = single ? [Number(state.product)] : products().map((p) => p.id);
+  const unit = single ? 'kr' : 'kr/kg';
+  const mode = state.price;
+  const chainStores = d.stores.filter((s) => s.chain !== 'ica').sort((a, b) => CHAIN_ORDER.indexOf(a.chain) - CHAIN_ORDER.indexOf(b.chain));
+  const icaStores = d.stores.filter((s) => s.chain === 'ica');
+
+  renderProductButtons();
+  renderNow();
+
+  // Kedjorna
+  const main = chainStores.map((s) => lineDataset(s.name, chainColor(s.chain), seriesFor(pids, [s.id], mode, ps, series, !single)));
+  const all = seriesFor(pids, chainStores.map((s) => s.id), mode, ps, series, !single);
+  if (chainStores.length > 1) main.push(lineDataset('Snitt', css('--ink'), all, { borderDash: [6, 4], borderWidth: 2 }));
+  const pname = single ? products().find((p) => p.id === pids[0]).label : null;
+  $('main-title').textContent = single ? `${pname}: Willys, Hemköp och Coop` : 'Willys, Hemköp och Coop';
+  $('main-lede').innerHTML = (single
+      ? `Pris per paket (${esc(products().find((p) => p.id === pids[0]).size)}), ${mode === 'regular' ? 'ordinarie pris' : 'med kampanjpriser'}. `
+      : `Snittpris per kilo för de fyra kaffesorterna, ${mode === 'regular' ? 'ordinarie pris' : 'med kampanjpriser'}. `) + trendText(all, unit);
+  drawChart('chart-main', labels, main, unit);
+
+  // ICA: erbjudandepris, tomt när det inte finns något erbjudande
+  const ica = icaStores.map((s, i) => lineDataset(s.name, ICA_COLORS[i % ICA_COLORS.length],
+    ps.map((per) => {
+      const vals = pids.map((pid) => {
+        const p = products().find((x) => x.id === pid);
+        const e = series[pid]?.[s.id] ? stateAt(series[pid][s.id], per.end) : null;
+        const v = e ? (e.promo ?? null) : null;
+        return single ? v : perKg(v, p.grams);
+      }).filter((v) => v != null);
+      return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    })));
+  drawChart('chart-ica', labels, ica, unit);
+
+  renderTable();
+}
+
+// ---------- Tabell och CSV ----------
+function currentRows() {
+  const rows = [];
+  for (const p of products()) {
+    for (const o of p.offers) {
+      const s = storeById(o.store_id);
+      const payNow = o.promo_price ?? o.price;
+      if (payNow == null) continue;
+      rows.push({ p, s, o, pay: payNow, kg: perKg(payNow, p.grams) });
+    }
+  }
+  return rows;
+}
+
+function changeSince(pid, sid, days) {
+  const ev = buildSeries()[pid]?.[sid];
+  if (!ev) return null;
+  const nowV = pay(stateAt(ev, Date.now()));
+  const thenV = pay(stateAt(ev, Date.now() - days * DAY)) ?? pay(ev[0]);
+  if (nowV == null || thenV == null) return null;
+  return (nowV - thenV) / thenV * 100;
+}
+
+function renderTable() {
+  const stores = state.data.stores.slice().sort((a, b) =>
+    (a.chain === 'ica') - (b.chain === 'ica') || CHAIN_ORDER.indexOf(a.chain) - CHAIN_ORDER.indexOf(b.chain) || a.name.localeCompare(b.name, 'sv'));
+  const rows = currentRows();
+  const head = `<thead><tr><th>Kaffe</th>${stores.map((s) => `<th style="--c:${chainColor(s.chain)}">${esc(s.name)}</th>`).join('')}</tr></thead>`;
+  const body = products().map((p) => {
+    const mine = rows.filter((r) => r.p.id === p.id);
+    const min = Math.min(...mine.map((r) => r.pay));
+    const cells = stores.map((s) => {
+      const r = mine.find((x) => x.s.id === s.id);
+      if (!r) return '<td><span class="sub">–</span></td>';
+      const ch = changeSince(p.id, s.id, 28);
+      const chTxt = ch == null || Math.abs(ch) < 0.05 ? '' : `<span class="sub ${ch > 0 ? 'up' : 'down'}">${ch > 0 ? '▲' : '▼'} ${num(Math.abs(ch), 1)} % på 4 veckor</span>`;
+      return `<td class="${r.pay === min && mine.length > 1 ? 'cheapest' : ''}">${kr(r.pay)}
+        <span class="sub">${num(r.kg)} kr/kg${r.o.promo_price != null ? ', kampanj' : ''}</span>${chTxt}</td>`;
+    }).join('');
+    return `<tr><td><strong>${esc(p.label)}</strong><span class="sub">${esc(p.size)}${p.ean ? `, EAN ${esc(p.ean)}` : ''}</span></td>${cells}</tr>`;
+  }).join('');
+  $('table').innerHTML = head + `<tbody>${body}</tbody>`;
+  $('table-lede').textContent = 'Pris att betala i dag. Understruket är billigast för varan. ICA visas bara när kaffet är på erbjudande.';
+}
+
+function csvCell(v) {
+  if (v == null) return '';
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : num(v).replace(/\s/g, '');
+  // EAN som text, annars visar Excel den som 8,71E+12
+  if (/^\d{8,14}$/.test(v)) return `="${v}"`;
+  const s = String(v);
+  return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+function downloadCsv(name, header, rows) {
+  const text = '﻿' + [header, ...rows].map((r) => r.map(csvCell).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  $('csv-note').textContent = `${name} sparad, ${rows.length} rader.`;
+}
+
+$('csv-now').addEventListener('click', () => {
+  const rows = currentRows().map((r) => [ymd(new Date()), r.p.label, r.p.ean, r.p.grams, r.s.name, r.s.chain,
+    r.o.price, r.o.promo_price, r.o.promo_text, r.pay, r.kg]);
+  downloadCsv(`kaffepriser-${ymd(new Date())}.csv`,
+    ['Datum', 'Kaffe', 'EAN', 'Vikt (g)', 'Butik', 'Kedja', 'Ordinarie pris', 'Kampanjpris', 'Kampanj', 'Pris att betala', 'Kr per kg'], rows);
+});
+$('csv-hist').addEventListener('click', () => {
+  const series = buildSeries();
+  const ps = periods(state.period);
+  const rows = [];
+  for (const per of ps) for (const p of products()) for (const s of state.data.stores) {
+    const ev = series[p.id]?.[s.id];
+    if (!ev) continue;
+    const e = stateAt(ev, per.end);
+    if (!e || (e.price == null && e.promo == null)) continue;
+    rows.push([ymd(per.start), per.label, p.label, p.ean, p.grams, s.name, s.chain, e.price, e.promo, pay(e), perKg(pay(e), p.grams)]);
+  }
+  const name = { day: 'dag', week: 'vecka', month: 'manad' }[state.period];
+  downloadCsv(`kaffepriser-historik-per-${name}-${ymd(new Date())}.csv`,
+    ['Periodens början', 'Period', 'Kaffe', 'EAN', 'Vikt (g)', 'Butik', 'Kedja', 'Ordinarie pris', 'Kampanjpris', 'Pris att betala', 'Kr per kg'], rows);
+});
+
+// ---------- Kontroller ----------
+function bindSeg(id, key) {
+  $(id).addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (!b) return;
+    state[key] = b.dataset.v;
+    [...$(id).querySelectorAll('button')].forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    render();
+  });
+}
+bindSeg('seg-period', 'period');
+bindSeg('seg-price', 'price');
+bindSeg('seg-product', 'product');
+$('now').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-p]');
+  if (!b) return;
+  state.product = String(state.product) === b.dataset.p ? 'all' : b.dataset.p;
+  render();
+});
+
+(async () => {
+  $('status').textContent = 'Hämtar priser…';
+  try {
+    const res = await fetch(`${CONFIG.url}/rest/v1/rpc/price_watch`, {
+      method: 'POST',
+      headers: { apikey: CONFIG.key, authorization: `Bearer ${CONFIG.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ p_list: LIST }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    state.data = await res.json();
+    $('status').textContent = '';
+    if (typeof Chart === 'undefined') throw new Error('Grafbiblioteket kunde inte laddas.');
+    // Graferna ritas på canvas, så typsnittet måste vara laddat först
+    try { await Promise.race([document.fonts.load('600 13px Archivo'), new Promise((r) => setTimeout(r, 1500))]); } catch { /* ritar ändå */ }
+    Chart.defaults.font.family = 'Archivo, system-ui, sans-serif';
+    Chart.defaults.color = css('--muted');
+    render();
+  } catch (err) {
+    $('status').textContent = `Priserna kunde inte hämtas. Ladda om sidan för att försöka igen. (${err.message})`;
+  }
+})();
+</script>
+</body>
+</html>
